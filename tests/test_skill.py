@@ -80,16 +80,32 @@ class MoodleFixture(BaseHTTPRequestHandler):
             self.respond('<form action="/folder.zip"><button>Download da pasta</button></form>')
         elif url.path == "/mod/quiz/view.php":
             self.respond('<a href="/mod/quiz/attempt.php?page=1">Tentar responder o questionário agora</a>')
+        elif url.path == "/mod/quiz/attempt.php" and url.query == "page=single":
+            self.respond('''<div class="que"><div class="qtext">Associe a letra à posição.</div>
+                <table class="answer"><tr><td>A</td><td><select><option value="0">Escolha...</option>
+                <option value="1">Primeira</option></select></td></tr></table></div>
+                <a href="/mod/quiz/summary.php">Finish attempt</a>''')
         elif url.path == "/mod/quiz/attempt.php" and url.query == "page=1":
-            self.respond('''<div class="que"><span class="qtext">Qual letra vem primeiro?</span>
+            self.respond('''<form id="responseform" action="/mod/quiz/attempt.php">
+                <div class="que"><span class="qtext">Qual letra vem primeiro?</span>
                 <div class="answer"><label><input name="q" type="radio"> A</label>
                 <label><input name="q" type="radio"> B</label></div></div>
-                <a href="/mod/quiz/attempt.php?page=2">Próxima página</a>''')
+                <input type="hidden" name="page" value="2"><input type="hidden" name="nextpage" value="1">
+                <button name="next">Prosseguir</button></form>''')
         elif url.path == "/mod/quiz/attempt.php":
-            self.respond('''<div class="que"><span class="qtext">Selecione as letras.</span>
+            self.respond('''<a href="/mod/quiz/summary.php?incomplete">Finalizar tentativa</a>
+                <form id="responseform" action="/mod/quiz/summary.php">
+                <div class="que"><div class="qtext">Selecione as letras.</div>
                 <div class="answer"><label><input type="checkbox"> A</label>
                 <label><input type="checkbox"> B</label></div></div>
-                <a href="/mod/quiz/summary.php">Finalizar tentativa</a>''')
+                <div class="que"><div class="qtext">Explique o resultado.</div>
+                <label for="reason">Justificativa</label><textarea id="reason"></textarea></div>
+                <div class="que"><div class="qtext">Informe a distância.</div>
+                <label>Distância <input type="number"></label>
+                <label>Unidade <select><option value="">Escolha</option><option value="m">Metros</option></select></label>
+                <input type="hidden" value="internal"><input value="Indisponível" disabled></div>
+                <div class="que description"><div class="qtext">Informação complementar.</div></div>
+                <input type="hidden" name="nextpage" value="-1"><button name="next">Conferir</button></form>''')
         elif url.path == "/mod/quiz/summary.php":
             status = "Ainda não respondida" if url.query == "incomplete" else "Resposta salva"
             self.respond(f'''<table class="quizsummaryofattempt"><tr><td>{status}</td></tr></table>
@@ -205,21 +221,51 @@ class SkillTests(unittest.TestCase):
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
             page = browser.new_page()
+            page.set_default_timeout(5000)
             page.goto(self.base + "/mod/quiz/view.php")
             engine = QuizEngine(page)
             engine.start_or_continue_attempt()
             question, = engine.extract_page_questions()
             self.assertEqual(question["options"], ["A", "B"])
+            self.assertIsNone(question["number"])
             engine.answer_radio(question["element"], "A")
             with self.assertRaisesRegex(RuntimeError, "páginas seguintes"):
                 engine.finalize_and_submit()
             self.assertTrue(engine.next_page())
+            questions = engine.extract_page_questions()
+            self.assertEqual([question["type"] for question in questions], ["checkbox", "textarea", "mixed", "description"])
+            engine.answer_checkboxes(questions[0]["element"], ["A", "B"])
+            text_field, = questions[1]["fields"]
+            self.assertEqual(text_field["label"], "Justificativa")
+            text_field["element"].fill("Resultado fundamentado")
+            number_field, unit_field = questions[2]["fields"]
+            self.assertEqual(number_field["type"], "number")
+            self.assertEqual(unit_field["options"], ["Metros"])
+            number_field["element"].fill("10")
+            unit_field["element"].select_option(label="Metros")
+            self.assertEqual(questions[3]["fields"], [])
+            self.assertFalse(engine.next_page())
+            self.assertIn("Nota 10", engine.finalize_and_submit())
+            page.goto(self.base + "/mod/quiz/attempt.php?page=single")
             question, = engine.extract_page_questions()
-            engine.answer_checkboxes(question["element"], ["A", "B"])
+            self.assertEqual(question["type"], "matching")
+            self.assertEqual(question["options"], [{"prompt": "A", "options": ["Primeira"]}])
+            engine.answer_matching(question["element"], {"A": "Primeira"})
+            self.assertFalse(engine.next_page())
             self.assertIn("Nota 10", engine.finalize_and_submit())
             page.goto(self.base + "/mod/quiz/summary.php?incomplete")
             with self.assertRaisesRegex(RuntimeError, "resumo"):
                 engine.finalize_and_submit()
+            page.goto(self.base + "/mod/quiz/attempt.php?page=single")
+            page.set_content('''<div class="que" id="old"><div class="qtext">Primeira página</div></div>
+                <button onclick="document.getElementById('old').outerHTML =
+                '&lt;div class=que id=new&gt;&lt;div class=qtext&gt;Outra página&lt;/div&gt;&lt;/div&gt;'">
+                Próxima página</button>''')
+            same_url = page.url
+            self.assertTrue(engine.next_page())
+            self.assertEqual(page.url, same_url)
+            question, = engine.extract_page_questions()
+            self.assertEqual(question["text"], "Outra página")
             page.goto(self.base + "/survey")
             start_survey(page)
             self.assertEqual(advance_survey(page), "next")

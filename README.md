@@ -1,6 +1,6 @@
 # Saberes CDF
 
-Skill de agente para cursos autoinstrucionais da plataforma [Saberes, do Instituto Legislativo Brasileiro](https://saberes.senado.leg.br/). O coletor baixa a apostila e extrai o texto por página. A skill orienta o agente a usar esse material em exercícios e avaliações, navegar pela enquete e consultar o boletim e o certificado.
+Skill de agente para cursos autoinstrucionais da plataforma [Saberes, do Instituto Legislativo Brasileiro](https://saberes.senado.leg.br/). O coletor baixa a apostila e extrai o texto por página. A skill orienta o agente a descobrir as atividades, a paginação e os tipos de resposta de cada curso, fundamentar as respostas na apostila e consultar o boletim e o certificado.
 
 ## Instalar a skill
 
